@@ -1,0 +1,6 @@
+requests
+colorama
+pytest
+openai
+anthropic
+semgrep
