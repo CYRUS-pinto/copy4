@@ -347,147 +347,396 @@ def write_dashboard(payload: ZenithPayload) -> None:
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Zenith — Security Pipeline Report</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;900&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;800;900&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
   <style>
     :root {{
-      --bg: #0a0a0f;
-      --surface: #111118;
-      --surface2: #1a1a24;
-      --border: #2a2a3a;
-      --text: #e2e8f0;
-      --muted: #64748b;
-      --accent: #6366f1;
-      --red: #ef4444;
-      --blue: #3b82f6;
-      --green: #22c55e;
-      --amber: #f59e0b;
-      --purple: #a855f7;
+      --bg: #03040b;
+      --surface: rgba(17, 19, 31, 0.4);
+      --surface2: rgba(28, 30, 48, 0.5);
+      --border: rgba(255, 255, 255, 0.08);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #00f0ff;
+      --accent2: #7000ff;
+      --red: #ff2a5f;
+      --blue: #0088ff;
+      --green: #00ff88;
+      --amber: #ffb800;
+      --purple: #b055f7;
     }}
+    
     * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-    body {{ font-family: 'Inter', sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }}
-    header {{ background: linear-gradient(135deg, #1e1b4b 0%, #0a0a0f 60%); border-bottom: 1px solid var(--border); padding: 2rem 3rem; display: flex; align-items: center; gap: 1.5rem; }}
-    header .logo {{ font-size: 2.5rem; font-weight: 900; background: linear-gradient(135deg, #818cf8, #c084fc); -webkit-background-clip: text; -webkit-text-fill-color: transparent; letter-spacing: -1px; }}
-    header .subtitle {{ color: var(--muted); font-size: 0.9rem; margin-top: 0.25rem; }}
-    header .threat-badge {{ margin-left: auto; padding: 0.5rem 1.5rem; border-radius: 9999px; font-weight: 700; font-size: 0.9rem; background: {threat_color}22; color: {threat_color}; border: 1px solid {threat_color}44; letter-spacing: 1px; }}
-    main {{ max-width: 1200px; margin: 0 auto; padding: 2.5rem 2rem; }}
-    .grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-bottom: 2rem; }}
-    .stat-card {{ background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1.5rem; position: relative; overflow: hidden; }}
-    .stat-card::before {{ content: ''; position: absolute; inset: 0; background: linear-gradient(135deg, transparent, rgba(99,102,241,0.03)); pointer-events: none; }}
-    .stat-card .label {{ font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 0.5rem; }}
-    .stat-card .value {{ font-size: 2rem; font-weight: 700; }}
-    .gauge {{ margin-top: 0.5rem; height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; }}
-    .gauge-fill {{ height: 100%; border-radius: 2px; transition: width 1s ease; }}
-    section {{ background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 1.75rem; margin-bottom: 1.5rem; }}
-    section h2 {{ font-size: 1.1rem; font-weight: 600; margin-bottom: 1.25rem; display: flex; align-items: center; gap: 0.5rem; }}
-    table {{ width: 100%; border-collapse: collapse; font-size: 0.875rem; }}
-    th {{ text-align: left; padding: 0.6rem 0.75rem; color: var(--muted); font-weight: 500; border-bottom: 1px solid var(--border); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.5px; }}
-    td {{ padding: 0.65rem 0.75rem; border-bottom: 1px solid var(--border)20; font-family: 'JetBrains Mono', monospace; font-size: 0.8rem; }}
-    tr:last-child td {{ border-bottom: none; }}
-    tr:hover td {{ background: var(--surface2); }}
-    .badge {{ padding: 0.2rem 0.6rem; border-radius: 4px; font-size: 0.7rem; font-weight: 600; text-transform: uppercase; }}
-    .badge-critical {{ background: #a855f722; color: #a855f7; }}
-    .badge-high {{ background: #ef444422; color: #ef4444; }}
-    .badge-medium {{ background: #f59e0b22; color: #f59e0b; }}
-    .badge-low {{ background: #22c55e22; color: #22c55e; }}
-    .badge-unknown {{ background: #6b7280; color: #e5e7eb; }}
-    .pill {{ display: inline-flex; padding: 0.2rem 0.75rem; border-radius: 9999px; background: #ef444422; color: #ef4444; font-size: 0.75rem; font-weight: 500; margin: 0.15rem; border: 1px solid #ef444444; }}
-    .none {{ color: var(--muted); font-style: italic; font-size: 0.875rem; }}
-    .round-card {{ background: var(--surface2); border: 1px solid var(--border); border-radius: 10px; padding: 1.25rem; margin-bottom: 1rem; }}
-    .round-card h4 {{ margin-bottom: 0.75rem; color: var(--muted); font-size: 0.9rem; }}
-    .attack-block, .patch-block {{ margin-bottom: 0.75rem; }}
-    .attack-block strong {{ color: var(--red); font-size: 0.8rem; }}
-    .patch-block strong {{ color: var(--blue); font-size: 0.8rem; }}
-    pre {{ background: #0d0d14; border: 1px solid var(--border); border-radius: 6px; padding: 0.75rem; margin-top: 0.4rem; font-family: 'JetBrains Mono', monospace; font-size: 0.75rem; overflow-x: auto; white-space: pre-wrap; word-break: break-word; color: #c4b5fd; }}
-    .verdict-banner {{ text-align: center; padding: 1.5rem; border-radius: 12px; font-size: 1.5rem; font-weight: 700; margin-bottom: 1.5rem;
-      background: {'#22c55e15' if payload.clash_verdict == 'PATCHED' else '#ef444415'};
-      border: 1px solid {'#22c55e44' if payload.clash_verdict == 'PATCHED' else '#ef444444'};
-      color: {'var(--green)' if payload.clash_verdict == 'PATCHED' else 'var(--red)'};
+    
+    /* ANIMATED MESH GRADIENT BACKGROUND */
+    body {{
+      font-family: 'Inter', sans-serif;
+      background-color: var(--bg);
+      background-image: 
+        radial-gradient(at 0% 0%, rgba(112, 0, 255, 0.15) 0px, transparent 50%),
+        radial-gradient(at 100% 0%, rgba(0, 240, 255, 0.1) 0px, transparent 50%),
+        radial-gradient(at 100% 100%, rgba(255, 42, 95, 0.05) 0px, transparent 50%);
+      background-attachment: fixed;
+      color: var(--text);
+      min-height: 100vh;
+      overflow-x: hidden;
     }}
-    footer {{ text-align: center; color: var(--muted); font-size: 0.8rem; padding: 2rem; }}
-    @keyframes fadeIn {{ from {{ opacity: 0; transform: translateY(8px); }} to {{ opacity: 1; transform: translateY(0); }} }}
-    main > * {{ animation: fadeIn 0.4s ease forwards; }}
+
+    header {{
+      background: rgba(4, 5, 13, 0.7);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border-bottom: 1px solid var(--border);
+      padding: 1.5rem 3rem;
+      display: flex;
+      align-items: center;
+      gap: 1.5rem;
+      position: sticky;
+      top: 0;
+      z-index: 100;
+    }}
+
+    header .logo {{
+      font-family: 'Outfit', sans-serif;
+      font-size: 2.2rem;
+      font-weight: 900;
+      background: linear-gradient(135deg, var(--accent), var(--accent2));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      letter-spacing: -1px;
+      text-transform: uppercase;
+    }}
+
+    header .subtitle {{
+      color: var(--muted);
+      font-size: 0.95rem;
+      margin-top: 0.2rem;
+      font-family: 'Outfit', sans-serif;
+    }}
+
+    header .threat-badge {{
+      margin-left: auto;
+      padding: 0.6rem 2rem;
+      border-radius: 9999px;
+      font-family: 'Outfit', sans-serif;
+      font-weight: 800;
+      font-size: 0.95rem;
+      background: {threat_color}15;
+      color: {threat_color};
+      border: 1px solid {threat_color}55;
+      letter-spacing: 2px;
+      box-shadow: 0 0 20px {threat_color}22;
+      animation: pulse 2s infinite alternate;
+    }}
+
+    @keyframes pulse {{
+      from {{ box-shadow: 0 0 10px {threat_color}22; }}
+      to {{ box-shadow: 0 0 25px {threat_color}55; }}
+    }}
+
+    main {{ max-width: 1300px; margin: 0 auto; padding: 3rem 2rem; }}
+
+    .grid {{
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 1.5rem;
+      margin-bottom: 3rem;
+    }}
+
+    /* GLASSMORPHISM CARDS */
+    .stat-card {{
+      background: var(--surface);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 1.75rem;
+      position: relative;
+      overflow: hidden;
+      transition: transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275), box-shadow 0.3s ease;
+    }}
+
+    .stat-card:hover {{
+      transform: translateY(-5px);
+      box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+      border-color: rgba(255, 255, 255, 0.15);
+    }}
+
+    .stat-card::before {{
+      content: '';
+      position: absolute;
+      top: 0; left: 0; right: 0; height: 1px;
+      background: linear-gradient(90deg, transparent, rgba(255,255,255,0.2), transparent);
+    }}
+
+    .stat-card .label {{
+      font-family: 'Outfit', sans-serif;
+      font-size: 0.8rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 1.5px;
+      margin-bottom: 0.5rem;
+      font-weight: 600;
+    }}
+
+    .stat-card .value {{
+      font-family: 'Outfit', sans-serif;
+      font-size: 2.5rem;
+      font-weight: 900;
+      letter-spacing: -1px;
+    }}
+
+    .gauge {{
+      margin-top: 1rem;
+      height: 6px;
+      background: rgba(0,0,0,0.5);
+      border-radius: 3px;
+      overflow: hidden;
+      box-shadow: inset 0 1px 3px rgba(0,0,0,1);
+    }}
+
+    .gauge-fill {{
+      height: 100%;
+      border-radius: 3px;
+      width: 0; /* Animated entry */
+      transition: width 1.5s cubic-bezier(0.22, 1, 0.36, 1);
+    }}
+
+    section {{
+      background: var(--surface);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 2.5rem;
+      margin-bottom: 2rem;
+      box-shadow: 0 15px 35px rgba(0,0,0,0.2);
+    }}
+
+    section h2 {{
+      font-family: 'Outfit', sans-serif;
+      font-size: 1.4rem;
+      font-weight: 800;
+      margin-bottom: 1.5rem;
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      letter-spacing: -0.5px;
+      color: #fff;
+    }}
+
+    table {{
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 0.9rem;
+    }}
+
+    th {{
+      text-align: left;
+      padding: 1rem;
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 0.8rem;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      border-bottom: 1px solid var(--border);
+      font-family: 'Outfit', sans-serif;
+    }}
+
+    td {{
+      padding: 1rem;
+      border-bottom: 1px solid rgba(255,255,255,0.03);
+      font-family: 'Inter', sans-serif;
+      color: #cbd5e1;
+    }}
+    
+    td:nth-child(1) {{ font-family: 'JetBrains Mono', monospace; color: #fff; }}
+
+    tr:last-child td {{ border-bottom: none; }}
+    tr:hover td {{ background: rgba(255,255,255,0.02); }}
+
+    .badge {{
+      padding: 0.3rem 0.8rem;
+      border-radius: 6px;
+      font-size: 0.75rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      font-family: 'Outfit', sans-serif;
+      letter-spacing: 0.5px;
+    }}
+    .badge-critical {{ background: #ff2a5f22; color: var(--red); border: 1px solid #ff2a5f44; }}
+    .badge-high {{ background: #ffb80022; color: var(--amber); border: 1px solid #ffb80044; }}
+    .badge-medium {{ background: #00f0ff22; color: var(--accent); border: 1px solid #00f0ff44; }}
+    .badge-low {{ background: #00ff8822; color: var(--green); border: 1px solid #00ff8844; }}
+
+    .pill {{
+      display: inline-flex;
+      padding: 0.4rem 1rem;
+      border-radius: 9999px;
+      background: rgba(255,42,95,0.1);
+      color: var(--red);
+      font-size: 0.8rem;
+      font-weight: 600;
+      margin: 0.25rem;
+      border: 1px solid rgba(255,42,95,0.3);
+      font-family: 'JetBrains Mono', monospace;
+    }}
+
+    .none {{ color: var(--muted); font-style: italic; font-size: 0.9rem; }}
+
+    .round-card {{
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.5rem;
+      margin-bottom: 1.5rem;
+      transition: transform 0.2s;
+    }}
+    
+    .round-card:hover {{ border-color: rgba(255,255,255,0.15); }}
+
+    .round-card h4 {{
+      margin-bottom: 1rem;
+      color: #fff;
+      font-size: 1rem;
+      font-family: 'Outfit', sans-serif;
+      font-weight: 700;
+    }}
+
+    .attack-block strong {{ color: var(--red); font-size: 0.85rem; font-family: 'Outfit', sans-serif; text-transform: uppercase; letter-spacing: 1px; display: block; margin-bottom: 0.5rem; }}
+    .patch-block strong {{ color: var(--blue); font-size: 0.85rem; font-family: 'Outfit', sans-serif; text-transform: uppercase; letter-spacing: 1px; display: block; margin-bottom: 0.5rem; margin-top: 1rem;}}
+
+    pre {{
+      background: rgba(0,0,0,0.4);
+      border: 1px solid rgba(255,255,255,0.05);
+      border-radius: 8px;
+      padding: 1rem;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.8rem;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      color: #94a3b8;
+      line-height: 1.6;
+    }}
+
+    .verdict-banner {{
+      text-align: center;
+      padding: 2rem;
+      border-radius: 16px;
+      font-size: 1.8rem;
+      font-weight: 900;
+      margin-bottom: 2rem;
+      font-family: 'Outfit', sans-serif;
+      letter-spacing: -0.5px;
+      background: {'rgba(0,255,136,0.05)' if payload.clash_verdict == 'PATCHED' else 'rgba(255,42,95,0.05)'};
+      border: 1px solid {'rgba(0,255,136,0.2)' if payload.clash_verdict == 'PATCHED' else 'rgba(255,42,95,0.2)'};
+      color: {'var(--green)' if payload.clash_verdict == 'PATCHED' else 'var(--red)'};
+      box-shadow: 0 10px 30px {'rgba(0,255,136,0.05)' if payload.clash_verdict == 'PATCHED' else 'rgba(255,42,95,0.05)'};
+    }}
+
+    .verdict-banner span {{ font-size: 1rem; font-weight: 600; color: var(--muted); display: block; margin-top: 0.5rem; letter-spacing: 1px; text-transform: uppercase; }}
+
+    footer {{ text-align: center; color: var(--muted); font-size: 0.85rem; padding: 3rem; font-family: 'Outfit', sans-serif; opacity: 0.7; }}
+
+    @keyframes slideUpFade {{
+      from {{ opacity: 0; transform: translateY(20px); }}
+      to {{ opacity: 1; transform: translateY(0); }}
+    }}
+    
+    main > * {{ animation: slideUpFade 0.7s cubic-bezier(0.16, 1, 0.3, 1) forwards; opacity: 0; }}
+    main > *:nth-child(1) {{ animation-delay: 0.1s; }}
+    main > *:nth-child(2) {{ animation-delay: 0.2s; }}
+    main > *:nth-child(3) {{ animation-delay: 0.3s; }}
+    main > *:nth-child(4) {{ animation-delay: 0.4s; }}
+    main > *:nth-child(5) {{ animation-delay: 0.5s; }}
   </style>
 </head>
 <body>
 <header>
   <div>
-    <div class="logo">⚡ ZENITH</div>
-    <div class="subtitle">AI Security Pipeline — Automated Threat Analysis Report</div>
+    <div class="logo">Zenith</div>
+    <div class="subtitle">Next-Gen AI Security Pipeline Analysis</div>
   </div>
-  <div class="threat-badge">⚠ {payload.threat_level} THREAT</div>
+  <div class="threat-badge">⚠ {payload.threat_level} THREAT DETECTED</div>
 </header>
 <main>
 
   <div class="verdict-banner">
-    {verdict} Clash Verdict: {payload.clash_verdict} &nbsp;|&nbsp; Patch Status: {payload.patch_status}
+    {verdict} CLASH VERDICT: {payload.clash_verdict}
+    <span>Patch Status: {payload.patch_status}</span>
   </div>
 
   <div class="grid">
     <div class="stat-card">
       <div class="label">Confidence Score</div>
-      <div class="value" style="color:#818cf8">{conf_pct}%</div>
-      <div class="gauge"><div class="gauge-fill" style="width:{conf_pct}%;background:#818cf8"></div></div>
+      <div class="value" style="color:var(--accent)">{conf_pct}%</div>
+      <div class="gauge"><div class="gauge-fill anim-w" style="width:{conf_pct}%;background:var(--accent)"></div></div>
     </div>
     <div class="stat-card">
       <div class="label">Robustness Score</div>
-      <div class="value" style="color:#22d3ee">{rob_pct}%</div>
-      <div class="gauge"><div class="gauge-fill" style="width:{rob_pct}%;background:#22d3ee"></div></div>
+      <div class="value" style="color:var(--accent2)">{rob_pct}%</div>
+      <div class="gauge"><div class="gauge-fill anim-w" style="width:{rob_pct}%;background:var(--accent2)"></div></div>
     </div>
     <div class="stat-card">
       <div class="label">Integrity Score</div>
-      <div class="value" style="color:#4ade80">{integ_pct}%</div>
-      <div class="gauge"><div class="gauge-fill" style="width:{integ_pct}%;background:#4ade80"></div></div>
+      <div class="value" style="color:var(--green)">{integ_pct}%</div>
+      <div class="gauge"><div class="gauge-fill anim-w" style="width:{integ_pct}%;background:var(--green)"></div></div>
     </div>
     <div class="stat-card">
       <div class="label">Clash Rounds</div>
-      <div class="value" style="color:#f59e0b">{payload.clash_rounds}/{MAX_CLASH_ROUNDS}</div>
-    </div>
-    <div class="stat-card">
-      <div class="label">SAST Findings</div>
-      <div class="value" style="color:#ef4444">{len(payload.sast_findings)}</div>
-    </div>
-    <div class="stat-card">
-      <div class="label">CVEs Found</div>
-      <div class="value" style="color:#a855f7">{len(payload.cve_findings)}</div>
+      <div class="value" style="color:var(--amber)">{payload.clash_rounds} <span style="font-size:1.2rem;color:var(--muted)">/ {MAX_CLASH_ROUNDS}</span></div>
     </div>
   </div>
 
   <section>
-    <h2>🛡️ Prompt Injection Scan (Module 1)</h2>
+    <h2>🛡️ Prompt Injection Shield (Module 1)</h2>
     <div>{injection_pills}</div>
   </section>
 
   <section>
-    <h2>🔍 SAST Findings — Semgrep (Module 2)</h2>
-    {'<p class="none">No SAST findings.</p>' if not sast_rows else f'<table><thead><tr><th>Rule ID</th><th>Severity</th><th>Location</th><th>Message</th></tr></thead><tbody>{sast_rows}</tbody></table>'}
+    <h2>🔍 Semantic Analysis — SAST Engine (Module 2)</h2>
+    {'<p class="none">System clear. No structural vulnerabilities detected.</p>' if not sast_rows else f'<table><thead><tr><th>Rule Identifier</th><th>Severity Level</th><th>Location</th><th>Vulnerability Details</th></tr></thead><tbody>{sast_rows}</tbody></table>'}
   </section>
 
   <section>
-    <h2>🐛 CVE Database Hits — OSV.dev (Module 2)</h2>
-    {'<p class="none">No CVEs found.</p>' if not cve_rows else f'<table><thead><tr><th>CVE ID</th><th>Package</th><th>Severity</th><th>Summary</th></tr></thead><tbody>{cve_rows}</tbody></table>'}
+    <h2>🐛 Supply Chain Audit — OSV Engine (Module 2)</h2>
+    {'<p class="none">Dependencies verify safe. No known CVEs located.</p>' if not cve_rows else f'<table><thead><tr><th>CVE ID</th><th>Affected Package</th><th>Risk Factor</th><th>Security Summary</th></tr></thead><tbody>{cve_rows}</tbody></table>'}
   </section>
 
   <section>
-    <h2>⚔️ Red / Blue Adversarial Timeline (Module 3)</h2>
-    {clash_timeline or '<p class="none">No clash rounds — no findings to fight over.</p>'}
+    <h2>⚔️ Adversarial Engine Timeline (Module 3)</h2>
+    {clash_timeline or '<p class="none">Execution skipped — no base findings to instigate clash protocol.</p>'}
   </section>
 
   <section>
-    <h2>🧪 Patch Verification — pytest (Module 4)</h2>
+    <h2>🧪 Automated Verification (Module 4)</h2>
     <table>
-      <thead><tr><th>Tests Run</th><th>Passed</th><th>Failed</th></tr></thead>
+      <thead><tr><th>Test Suite Volume</th><th>Successful Assertions</th><th>Failed Assertions</th></tr></thead>
       <tbody>
         <tr>
-          <td>{payload.test_results.get('total', 0)}</td>
-          <td style="color:var(--green)">{payload.test_results.get('passed', 0)}</td>
-          <td style="color:var(--red)">{payload.test_results.get('failed', 0)}</td>
+          <td><strong style="color:#fff">{payload.test_results.get('total', 0)}</strong> test routines</td>
+          <td><strong style="color:var(--green);font-size:1.1rem">{payload.test_results.get('passed', 0)}</strong> PASS</td>
+          <td><strong style="color:var(--red);font-size:1.1rem">{payload.test_results.get('failed', 0)}</strong> FAIL</td>
         </tr>
       </tbody>
     </table>
   </section>
 
 </main>
-<footer>Generated by Zenith AI Security Pipeline · HACKFEST 2026 · NMIT Bangalore</footer>
+<footer>Architected by Zenith Division · Deploying to Hackfest 2026</footer>
+
+<script>
+  // Trigger gauge animations after load for visual impact
+  document.addEventListener('DOMContentLoaded', () => {{
+    setTimeout(() => {{
+      const fills = document.querySelectorAll('.gauge-fill');
+      fills.forEach(f => {{
+        f.style.width = f.style.width; // Trigger reflow via inline styles parsed
+      }});
+    }}, 100);
+  }});
+</script>
 </body>
 </html>"""
 

@@ -1,4 +1,5 @@
 # ZENITH ARCHITECTURE GUIDE
+
 > **Your study guide for the pitch. Read this when a judge walks over.**  
 > Last updated: Session 1 — Core Pipeline scaffolding complete.
 
@@ -8,7 +9,7 @@
 
 Zenith is a **4-module sequential pipeline**. A piece of code or a prompt string enters at Module 1 and a full security report exits at Module 4. Each module hands off a single `ZenithPayload` object to the next.
 
-```
+```text
 User Input (file or prompt)
         │
         ▼
@@ -37,7 +38,7 @@ User Input (file or prompt)
 ### Key fields to know for the pitch
 
 | Field | Set by | Meaning |
-|-------|--------|---------|
+| --- | --- | --- |
 | `input_type` | Module 1 | `"code_file"` / `"prompt_string"` / `"dependency_manifest"` |
 | `injections_detected` | Module 1 | List of prompt-injection pattern labels found |
 | `threat_level` | Modules 1→2 | `LOW / MEDIUM / HIGH / CRITICAL` — escalates, never downgrades |
@@ -58,10 +59,10 @@ User Input (file or prompt)
 **Why built this way:** Prompt injection is caught at the *gate* — before any AI ever sees the malicious string. Defence-in-depth: the attacker never gets through the door.  
 **Connects to:** Populates the first three fields of ZenithPayload, then hands off to Module 2.
 
-### Key functions
+### Module 1 Key functions
 
 | Function | What it does | Judge talking point |
-|----------|-------------|---------------------|
+| --- | --- | --- |
 | `detect_injections(text)` | Runs 12 regex patterns against the input | *"We maintain a growing bank of known jailbreak patterns — DAN mode, system prompt overrides, INST-tag injection — all caught before the AI sees it."* |
 | `triage_input_type(raw, path)` | Classifies as code/prompt/manifest | *"Different inputs need different analysis — you can't run Semgrep on a plain-English prompt."* |
 | `assess_threat_level(injections)` | Maps injection count to LOW/MEDIUM/HIGH/CRITICAL | *"We boost severity for architecturally dangerous patterns like XML system-tag injection."* |
@@ -75,10 +76,10 @@ User Input (file or prompt)
 **Why built this way:** Regex won't catch SQL injection in complex AST patterns — you need a purpose-built AST scanner. Semgrep is the industry standard, and it's free and local.  
 **Connects to:** Reads `input_type`, `raw_input`, `file_path` → Writes `sast_findings`, `cve_findings`, escalates `threat_level`.
 
-### Key functions
+### Module 2 Key functions
 
 | Function | What it does | Judge talking point |
-|----------|-------------|---------------------|
+| --- | --- | --- |
 | `run_semgrep(file_path)` | Shells out to Semgrep CLI, parses JSON output | *"We use the same tool Shopify uses in production. Auto rule detection with `--config auto`."* |
 | `query_osv_for_package(name, ver)` | Hits api.osv.dev — the same DB GitHub Dependabot uses | *"The OSV database is free, has zero rate limits, and covers PyPI, npm, Go, Maven, and more."* |
 | `query_nvd_for_package(name, ver)` | Graceful fallback/hybrid query to NIST NVD API | *"We scan the National Vulnerability Database dynamically. If it rate limits, we handle it gracefully so the demo never crashes."* |
@@ -96,7 +97,7 @@ User Input (file or prompt)
 ### `red_team.py` — `RedTeamAgent` (Claude 3.5 Sonnet)
 
 | Method | What it does | Judge talking point |
-|--------|-------------|---------------------|
+| --- | --- | --- |
 | `__init__()` | Checks for ANTHROPIC_API_KEY; prints notice and uses mock if absent | *"The demo never crashes — no API key means mock mode, identical outputs."* |
 | `attack(code, finding)` | Sends vulnerable code + SAST finding to Claude; gets ≤15-line exploit back | *"We give Claude the exact rule that triggered — it knows what to probe, not just the raw code."* |
 | Mock fallback | Pre-written `OR 1=1` SQL exploit | *"Judges see a real exploit payload even in offline mode."* |
@@ -106,7 +107,7 @@ User Input (file or prompt)
 ### `blue_team.py` — `BlueTeamAgent` (GPT-4o)
 
 | Method | What it does | Judge talking point |
-|--------|-------------|---------------------|
+| --- | --- | --- |
 | `__init__()` | Checks for OPENAI_API_KEY; uses mock if absent | *"Same graceful degradation pattern as the Red Team."* |
 | `patch(code, attack, finding)` | Sends vulnerable code + exploit script to GPT-4o; gets secure rewrite | *"GPT-4o sees the actual exploit — it patches the real attack surface, not a theoretical one."* |
 | Mock fallback | Pre-written parameterised query (`WHERE id = ?`) | *"Judges see a concrete before/after even in offline mode."* |
@@ -116,12 +117,12 @@ User Input (file or prompt)
 ### `clash_runner.py` — Orchestrator
 
 | Function | What it does |
-|----------|-------------|
+| --- | --- |
 | `run_clash(payload)` | **The public API.** Runs the round loop, writes all clash fields back to payload. |
 
 ### The Clash Loop (explain to judges)
 
-```
+```text
 Round 1: Claude attacks raw_input.
           EXPLOIT_IMPOSSIBLE? → verdict = PATCHED, stop.
           Else: GPT-4o patches it → current_code = patch.
@@ -148,7 +149,7 @@ After loop: payload.raw_input = final patch.
 
 ### The CRI Scoring System (memorise this for judges)
 
-```
+```text
 Confidence  = (tests_passed / tests_total) × clash_bonus
               ↑ How certain are we the patch is correct?
 
@@ -161,10 +162,10 @@ Integrity   = 1.0 - (failed_tests / total_tests)
 
 **Pitch line:** *"A system that scores 95% Confidence, 100% Robustness, 100% Integrity patched the vulnerability in round one with zero regressions. That's the number judges see on the dashboard."*
 
-### Key functions
+### Module 4 Key functions
 
 | Function | What it does |
-|----------|-------------|
+| --- | --- |
 | `generate_pytest_module(payload)` | Writes a `.py` test file dynamically from findings |
 | `run_pytest(test_source)` | Runs pytest in subprocess, parses pass/fail count |
 | `calculate_scores(payload, results)` | Returns `(confidence, robustness, integrity)` tuple |
@@ -198,7 +199,7 @@ python core_cli.py --demo
 ## Graceful Degradation Map (no demo crashes)
 
 | Scenario | What happens |
-|----------|-------------|
+| --- | --- |
 | Module 1 file missing | `⚠ SKIP [MODULE 1]` printed, pipeline continues with default payload |
 | Semgrep not installed | Returns `{"warning": "Semgrep not installed"}` in sast_findings |
 | No OPENAI_API_KEY | Module 3 enters simulate mode, returns templated patch |

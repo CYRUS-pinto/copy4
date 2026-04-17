@@ -4,10 +4,8 @@ pytest
 openai
 anthropic
 semgrep
-
-colorama
-requests
-pytest
-semgrep
-openai
-anthropic
+fastapi
+uvicorn
+python-multipart
+langchain
+langchain-google-genai
