@@ -4,3 +4,10 @@ pytest
 openai
 anthropic
 semgrep
+
+colorama
+requests
+pytest
+semgrep
+openai
+anthropic

@@ -82,14 +82,20 @@ def run_semgrep(file_path: str) -> list[dict]:
     if not Path(file_path).exists():
         return [{"error": f"File not found: {file_path}"}]
 
+    import shutil
+    semgrep_bin = shutil.which("semgrep", path=os.path.dirname(sys.executable)) or "semgrep"
+
     cmd = [
-        "semgrep",
-        "--config", "auto",
+        semgrep_bin,
+    ]
+    for ruleset in SEMGREP_RULESETS:
+        cmd.extend(["--config", ruleset])
+    cmd.extend([
         "--json",
         "--quiet",
         "--timeout", str(SEMGREP_TIMEOUT),
         file_path,
-    ]
+    ])
 
     try:
         result = subprocess.run(
@@ -234,13 +240,22 @@ def query_osv_for_package(package_name: str, version: Optional[str], ecosystem: 
             severity = "UNKNOWN"
             for sev in vuln.get("severity", []):
                 if sev.get("type") == "CVSS_V3":
-                    score = float(sev.get("score", 0))
-                    severity = (
-                        "CRITICAL" if score >= 9.0 else
-                        "HIGH"     if score >= 7.0 else
-                        "MEDIUM"   if score >= 4.0 else
-                        "LOW"
-                    )
+                    try:
+                        score_raw = sev.get("score", 0)
+                        # some osv records return a cvss vector string here instead of a float
+                        if isinstance(score_raw, str) and score_raw.startswith("CVSS"):
+                            score = 7.0 # Default to HIGH if we can't parse the vector easily
+                        else:
+                            score = float(score_raw)
+                        
+                        severity = (
+                            "CRITICAL" if score >= 9.0 else
+                            "HIGH"     if score >= 7.0 else
+                            "MEDIUM"   if score >= 4.0 else
+                            "LOW"
+                        )
+                    except ValueError:
+                        severity = "HIGH"
                     break
             fixed = []
             for aff in vuln.get("affected", []):
@@ -260,6 +275,49 @@ def query_osv_for_package(package_name: str, version: Optional[str], ecosystem: 
         return [{"warning": f"OSV API error for {package_name}: {exc}"}]
     except Exception as exc:
         return [{"error": f"CVE lookup failed for {package_name}: {exc}"}]
+
+
+def query_nvd_for_package(package_name: str, version: Optional[str] = None) -> list[dict]:
+    """
+    Query the NVD NIST API for CVEs dynamically.
+    Optional: uses NVD_API_KEY from os.environ to avoid rate limits.
+    """
+    api_key = os.environ.get("NVD_API_KEY")
+    headers = {"apiKey": api_key} if api_key else {}
+    params = {"keywordSearch": package_name}
+    try:
+        # 5 second timeout to prevent hanging the pipeline if NVD is slow
+        resp = requests.get(NVD_API_URL, params=params, headers=headers, timeout=5)
+        resp.raise_for_status()
+        data = resp.json()
+        
+        vulns = []
+        for v in data.get("vulnerabilities", [])[:3]:
+            cve = v.get("cve", {})
+            cve_id = cve.get("id", "N/A")
+            descriptions = [d.get("value") for d in cve.get("descriptions", []) if d.get("lang") == "en"]
+            summary = descriptions[0] if descriptions else "No summary available"
+            
+            # Severity
+            severity = "UNKNOWN"
+            metrics = cve.get("metrics", {})
+            cvss = metrics.get("cvssMetricV31", metrics.get("cvssMetricV30", []))
+            if cvss:
+                severity = cvss[0].get("cvssData", {}).get("baseSeverity", "UNKNOWN").upper()
+                
+            vulns.append({
+                "cve_id": cve_id,
+                "package": package_name,
+                "summary": summary[:200],
+                "severity": severity,
+                "fixed_versions": [], # NVD data structure for fixed_versions is complex, we omit for demo
+                "source": "NVD"
+            })
+        return vulns
+    except requests.RequestException as exc:
+        return [{"warning": f"NVD API error for {package_name}: {exc}"}]
+    except Exception as exc:
+        return [{"error": f"NVD lookup failed for {package_name}: {exc}"}]
 
 
 def scan_dependencies_for_cves(content: str, input_type: str) -> list[dict]:
@@ -299,6 +357,10 @@ def scan_dependencies_for_cves(content: str, input_type: str) -> list[dict]:
     for pkg in packages[:10]:  # limit to 10 packages to stay within demo time
         cves = query_osv_for_package(pkg["name"], pkg.get("version"))
         all_cves.extend(cves)
+        
+        # NVD Secondary Scan 
+        nvd_cves = query_nvd_for_package(pkg["name"], pkg.get("version"))
+        all_cves.extend(nvd_cves)
 
     return all_cves
 
@@ -392,6 +454,13 @@ def run_sast(payload: ZenithPayload) -> ZenithPayload:
 # STANDALONE DEMO — python src/dev2_sast/sast_runner.py
 # ---------------------------------------------------------------------------
 if __name__ == "__main__":
+    import sys
+    if sys.stdout.encoding != 'utf-8':
+        try:
+            sys.stdout.reconfigure(encoding='utf-8')
+        except Exception:
+            pass
+
     from colorama import Fore, Style, init as colorama_init
     colorama_init(autoreset=True)
 
@@ -419,7 +488,12 @@ if __name__ == "__main__":
     print(f"  Threat Level : {Fore.RED}{result.threat_level}")
     print(f"  SAST Findings: {len(result.sast_findings)}")
     for f in result.sast_findings[:3]:
-        print(f"    • {f.get('rule_id','?')} @ line {f.get('line','?')}: {f.get('message','?')[:80]}")
+        if "warning" in f:
+            print(f"    • ⚠ {f['warning']}")
+        elif "error" in f:
+            print(f"    • ❌ {f['error']}")
+        else:
+            print(f"    • {f.get('rule_id','?')} @ line {f.get('line','?')}: {f.get('message','?')[:80]}")
 
     # Test 2: Known vulnerable dependency
     print(f"\n  📦 Test: requirements.txt with old packages")
@@ -432,6 +506,11 @@ if __name__ == "__main__":
     result2 = run_sast(p2)
     print(f"  Threat Level : {Fore.YELLOW}{result2.threat_level}")
     print(f"  CVE Findings : {len(result2.cve_findings)}")
-    for c in result2.cve_findings[:3]:
-        print(f"    • {c.get('cve_id','?')} [{c.get('severity','?')}]: {c.get('summary','')[:70]}")
+    for c in result2.cve_findings[:10]:
+        if "warning" in c:
+            print(f"    • ⚠ {c['warning'][:70]}...")
+        elif "error" in c:
+            print(f"    • ❌ {c['error'][:70]}...")
+        else:
+            print(f"    • {c.get('cve_id','?')} [{c.get('severity','?')}]: {c.get('summary','')[:70]}")
     print()

@@ -81,6 +81,7 @@ User Input (file or prompt)
 |----------|-------------|---------------------|
 | `run_semgrep(file_path)` | Shells out to Semgrep CLI, parses JSON output | *"We use the same tool Shopify uses in production. Auto rule detection with `--config auto`."* |
 | `query_osv_for_package(name, ver)` | Hits api.osv.dev — the same DB GitHub Dependabot uses | *"The OSV database is free, has zero rate limits, and covers PyPI, npm, Go, Maven, and more."* |
+| `query_nvd_for_package(name, ver)` | Graceful fallback/hybrid query to NIST NVD API | *"We scan the National Vulnerability Database dynamically. If it rate limits, we handle it gracefully so the demo never crashes."* |
 | `escalate_threat_level(current, sast, cves)` | Threat level only goes UP, never down | *"A HIGH CVE plus three SAST findings = CRITICAL. The score is conservative by design."* |
 | `run_sast(payload)` | **The public API.** | Orchestrates Semgrep + CVE scan and returns updated payload. |
 
