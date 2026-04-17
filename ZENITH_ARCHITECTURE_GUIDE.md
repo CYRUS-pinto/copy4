@@ -87,35 +87,56 @@ User Input (file or prompt)
 
 ---
 
-## Module 3 — `src/dev3_clash/clash_runner.py`
+## Module 3 — `src/dev3_clash/` (3-file split)
 
-**What it does:** Red Team AI (Claude) generates an exploit. Blue Team AI (GPT-4o) generates a patch. Red Team re-attacks. Up to 3 rounds. Declares "PATCHED" or "UNRESOLVED."  
-**Why built this way:** Two *different* AI providers fight each other — this is not a gimmick. Claude and GPT-4o have different training data and different blind spots, creating genuine adversarial tension.  
-**Connects to:** Reads SAST/CVE/injection findings → Writes `red_team_attacks`, `blue_team_patches`, `clash_rounds`, `clash_verdict`, updates `patch_status`.
+**Files:** `red_team.py` (attacker) + `blue_team.py` (defender) + `clash_runner.py` (orchestrator)  
+**Why split:** Each AI agent is its own class. Swapping Claude for Gemini means editing one file — the orchestrator never changes. Clean separation of concerns.  
+**Connects to:** Reads `sast_findings`, `raw_input` → Writes `red_team_attacks`, `blue_team_patches`, `clash_rounds`, `clash_verdict`, `patch_status`. After the loop, `payload.raw_input` is replaced with the final patch so Module 4 verifies the *fixed* code.
 
-### Key functions
+### `red_team.py` — `RedTeamAgent` (Claude 3.5 Sonnet)
 
-| Function | What it does | Judge talking point |
-|----------|-------------|---------------------|
-| `red_team_attack(vuln, patch)` | Claude generates exploit (re-attacks if patch provided) | *"Claude doesn't know what GPT-4o will patch. There's no coordination — that's what makes it adversarial."* |
-| `blue_team_patch(vuln, attack, code)` | GPT-4o generates a defensive code fix | *"We feed GPT-4o the exact attack string Claude generated, not just the vulnerability description."* |
-| `_simulate_red_attack / _simulate_blue_patch` | Static fallbacks when API keys absent | *"The demo never crashes. No API key? We enter simulate mode automatically."* |
-| `run_clash(payload)` | **The public API.** Max 3 rounds, declares verdict | *"3-round cap is intentional — a threat that needs more than 3 cycles is flagged UNRESOLVED for human review."* |
+| Method | What it does | Judge talking point |
+|--------|-------------|---------------------|
+| `__init__()` | Checks for ANTHROPIC_API_KEY; prints notice and uses mock if absent | *"The demo never crashes — no API key means mock mode, identical outputs."* |
+| `attack(code, finding)` | Sends vulnerable code + SAST finding to Claude; gets ≤15-line exploit back | *"We give Claude the exact rule that triggered — it knows what to probe, not just the raw code."* |
+| Mock fallback | Pre-written `OR 1=1` SQL exploit | *"Judges see a real exploit payload even in offline mode."* |
+
+**Win condition:** Claude returns the literal string `EXPLOIT_IMPOSSIBLE` — that sentinel, not a heuristic, is what ends the loop. No fuzzy matching.
+
+### `blue_team.py` — `BlueTeamAgent` (GPT-4o)
+
+| Method | What it does | Judge talking point |
+|--------|-------------|---------------------|
+| `__init__()` | Checks for OPENAI_API_KEY; uses mock if absent | *"Same graceful degradation pattern as the Red Team."* |
+| `patch(code, attack, finding)` | Sends vulnerable code + exploit script to GPT-4o; gets secure rewrite | *"GPT-4o sees the actual exploit — it patches the real attack surface, not a theoretical one."* |
+| Mock fallback | Pre-written parameterised query (`WHERE id = ?`) | *"Judges see a concrete before/after even in offline mode."* |
+
+**System prompt discipline:** GPT-4o is told "no markdown code blocks" — output is directly runnable Python, zero stripping needed.
+
+### `clash_runner.py` — Orchestrator
+
+| Function | What it does |
+|----------|-------------|
+| `run_clash(payload)` | **The public API.** Runs the round loop, writes all clash fields back to payload. |
 
 ### The Clash Loop (explain to judges)
 
 ```
-Round 1: Claude attacks the raw vulnerability.
-          GPT-4o patches it.
+Round 1: Claude attacks raw_input.
+          EXPLOIT_IMPOSSIBLE? → verdict = PATCHED, stop.
+          Else: GPT-4o patches it → current_code = patch.
 
-Round 2: Claude attacks the PATCH.
-          GPT-4o hardens the patch.
+Round 2: Claude attacks the PATCH (not the original).
+          Same logic — stop on EXPLOIT_IMPOSSIBLE.
 
-Round 3: Claude attacks again.
-          GPT-4o makes a final fix.
+Round 3: Claude attacks the hardened patch.
+          Still exploitable? → verdict = UNRESOLVED.
 
-Result:  PATCHED (Blue wins) or UNRESOLVED (Red wins)
+After loop: payload.raw_input = final patch.
+            Module 4 verifies THIS code, not the original.
 ```
+
+**Pitch line:** *"The verdict is driven by the attacker. Only Claude saying 'I cannot exploit this anymore' counts as a win. That's adversarial validation — not AI telling itself it fixed the problem."*
 
 ---
 

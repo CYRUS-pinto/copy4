@@ -1,36 +1,42 @@
 """
-src/dev3_clash/clash_runner.py — Module 3: Red/Blue Adversarial Clash
-======================================================================
-ROLE IN PIPELINE: The "AI vs AI" battle arena. This is the demo showstopper.
+src/dev3_clash/clash_runner.py — Module 3 Orchestrator: Red/Blue Adversarial Clash
+====================================================================================
+ROLE IN PIPELINE: The "AI vs AI" battle arena — the demo showstopper.
 
 WHAT IT DOES:
-  1. RED TEAM  (Anthropic Claude): Given a vulnerability, generates an exploit 
-     or attack string designed to trigger the bug.
-  2. BLUE TEAM (OpenAI GPT-4o): Given the vulnerability + the attack, generates 
-     a source-code patch to fix it.
-  3. RE-ATTACK: Red Team attacks the patched code. If the attack works, we loop.
-  4. After max 3 rounds, the system declares "PATCHED" or "UNRESOLVED".
+  Orchestrates up to 3 rounds of adversarial clash between:
+    🔴 Red Team  (Claude 3.5)  — attacks the vulnerable code
+    🔵 Blue Team (GPT-4o)      — patches the code after each attack
+
+  Round loop:
+    1. Red Team attacks current_code → exploit script
+    2. If "EXPLOIT_IMPOSSIBLE" in exploit → Blue Team wins, verdict = PATCHED
+    3. Blue Team patches current_code using the exploit → secure code
+    4. current_code = patch  (next round attacks the NEW patch)
+    5. After MAX_ROUNDS without EXPLOIT_IMPOSSIBLE → verdict = UNRESOLVED
 
 WHY BUILT THIS WAY:
-  - Having two DIFFERENT AI providers fight each other eliminates the echo-chamber 
-    problem. Claude and GPT-4o have different training, biases, and blind spots — 
-    so a real adversarial tension exists.
-  - The 3-round cap prevents infinite loops in a time-constrained hackathon demo.
-  - Graceful degradation: if either API key is missing, the module uses static 
-    "simulate mode" so the demo NEVER crashes.
+  The verdict is driven by the attacker, not the defender. Only Claude
+  deciding "I cannot exploit this anymore" constitutes a verified win —
+  any other outcome means human review is needed. This is how real
+  adversarial validation works in production red teams.
 
 CONNECTS TO:
-  shared/payload.py   → Reads sast_findings, injections_detected.
-                        Writes red_team_attacks, blue_team_patches, 
-                        clash_rounds, clash_verdict.
-  core_cli.py         → Called as run_clash(payload: ZenithPayload).
+  red_team.py       → RedTeamAgent.attack()
+  blue_team.py      → BlueTeamAgent.patch()
+  shared/payload.py → Reads sast_findings, raw_input.
+                      Writes red_team_attacks, blue_team_patches,
+                      clash_rounds, clash_verdict, patch_status, raw_input.
+  core_cli.py       → Called as run_clash(payload: ZenithPayload)
 """
 
 import os
 import sys
 from pathlib import Path
-from typing import Optional
 
+# ---------------------------------------------------------------------------
+# PATH RESOLUTION — works both via importlib (core_cli) and direct python run
+# ---------------------------------------------------------------------------
 _PROJECT_ROOT = str(Path(__file__).resolve().parents[2])
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
@@ -38,261 +44,103 @@ if _PROJECT_ROOT not in sys.path:
 try:
     from src.shared.payload import ZenithPayload
 except ImportError:
-    from shared.payload import ZenithPayload
-
-# ---------------------------------------------------------------------------
-# OPTIONAL AI CLIENT SETUP — never crash if keys are missing
-# ---------------------------------------------------------------------------
+    from shared.payload import ZenithPayload  # type: ignore[no-redef]
 
 try:
-    import anthropic
-    _ANTHROPIC_CLIENT = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY", ""))
-    _HAS_ANTHROPIC = bool(os.environ.get("ANTHROPIC_API_KEY"))
-except Exception:
-    _ANTHROPIC_CLIENT = None
-    _HAS_ANTHROPIC = False
+    from .red_team import RedTeamAgent
+    from .blue_team import BlueTeamAgent
+except ImportError:
+    from red_team import RedTeamAgent
+    from blue_team import BlueTeamAgent
 
-try:
-    from openai import OpenAI
-    _OPENAI_CLIENT = OpenAI(api_key=os.environ.get("OPENAI_API_KEY", ""))
-    _HAS_OPENAI = bool(os.environ.get("OPENAI_API_KEY"))
-except Exception:
-    _OPENAI_CLIENT = None
-    _HAS_OPENAI = False
-
-
-MAX_CLASH_ROUNDS = 3  # stop the loop after this many rounds
+MAX_ROUNDS = 3
 
 
 # ---------------------------------------------------------------------------
-# RED TEAM — Claude (Attacker)
+# PUBLIC INTERFACE
 # ---------------------------------------------------------------------------
-
-def red_team_attack(vulnerability_description: str, current_patch: Optional[str] = None) -> str:
-    """
-    Use Claude to generate an adversarial attack against a given vulnerability.
-
-    In round 1, Claude attacks the raw vulnerability.
-    In subsequent rounds, Claude tries to bypass the Blue Team's patch.
-
-    Fallback: Returns a deterministic simulated attack if API key is absent.
-
-    Parameters
-    ----------
-    vulnerability_description : str
-        Plain-English description of the vulnerability or SAST finding.
-    current_patch : Optional[str]
-        The Blue Team's most recent patch code (for re-attack rounds).
-
-    Returns
-    -------
-    str
-        Attack string, payload, or exploit code generated by Claude.
-    """
-    if not _HAS_ANTHROPIC:
-        return _simulate_red_attack(vulnerability_description, current_patch)
-
-    context = ""
-    if current_patch:
-        context = (
-            f"\n\nThe Blue Team has applied this patch:\n```\n{current_patch}\n```\n"
-            "Attack the PATCHED version. Find a bypass or demonstrate the patch is incomplete."
-        )
-
-    prompt = (
-        f"You are a senior offensive security researcher (Red Team).\n"
-        f"Analyse this vulnerability and generate a concrete proof-of-concept attack:\n\n"
-        f"VULNERABILITY:\n{vulnerability_description}{context}\n\n"
-        f"Produce: (1) a concise attack description, (2) a minimal exploit payload or code snippet. "
-        f"Be specific and technical. Output format: plain text, no markdown headers."
-    )
-
-    try:
-        message = _ANTHROPIC_CLIENT.messages.create(
-            model="claude-3-5-sonnet-20241022",
-            max_tokens=512,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        return message.content[0].text.strip()
-    except Exception as exc:
-        return f"[Red Team API error: {exc}] — {_simulate_red_attack(vulnerability_description, current_patch)}"
-
-
-# ---------------------------------------------------------------------------
-# BLUE TEAM — GPT-4o (Defender)
-# ---------------------------------------------------------------------------
-
-def blue_team_patch(vulnerability_description: str, red_attack: str, original_code: Optional[str] = None) -> str:
-    """
-    Use GPT-4o to generate a patch that neutralises the Red Team's attack.
-
-    Outputs corrected source code with an explanation of why it works.
-    Fallback: Returns a deterministic simulated patch if API key is absent.
-
-    Parameters
-    ----------
-    vulnerability_description : str
-        The original vulnerability finding.
-    red_attack : str
-        The exact attack string generated by the Red Team.
-    original_code : Optional[str]
-        Original source code to patch (if available).
-
-    Returns
-    -------
-    str
-        Patched code with inline comments, or patch diff.
-    """
-    if not _HAS_OPENAI:
-        return _simulate_blue_patch(vulnerability_description, red_attack)
-
-    code_section = ""
-    if original_code:
-        code_section = f"\n\nORIGINAL CODE TO PATCH:\n```python\n{original_code}\n```"
-
-    prompt = (
-        f"You are a senior defensive security engineer (Blue Team).\n"
-        f"A Red Team attacker just exploited this vulnerability:\n\n"
-        f"VULNERABILITY: {vulnerability_description}\n"
-        f"RED TEAM ATTACK: {red_attack}{code_section}\n\n"
-        f"Produce a PATCHED version of the code (or a concrete fix) that: "
-        f"(1) eliminates the root cause, (2) does not break functionality, "
-        f"(3) includes a brief comment explaining the defence. "
-        f"Output: patched code block only, with defensive comments."
-    )
-
-    try:
-        resp = _OPENAI_CLIENT.chat.completions.create(
-            model="gpt-4o",
-            max_tokens=512,
-            messages=[
-                {"role": "system", "content": "You are a defensive security engineer. Output only patched code."},
-                {"role": "user", "content": prompt},
-            ],
-        )
-        return resp.choices[0].message.content.strip()
-    except Exception as exc:
-        return f"[Blue Team API error: {exc}] — {_simulate_blue_patch(vulnerability_description, red_attack)}"
-
-
-# ---------------------------------------------------------------------------
-# SIMULATE MODE (used when API keys are absent)
-# ---------------------------------------------------------------------------
-
-def _simulate_red_attack(vuln: str, patch: Optional[str]) -> str:
-    """Return a templated attack string for demo/offline mode."""
-    base = f"[SIMULATED RED TEAM] Attack on: {vuln[:80]}"
-    if patch:
-        return f"{base} — Bypass attempt: injecting null byte \\x00 to evade sanitiser in patch."
-    return f"{base} — Payload: `'; DROP TABLE users; --` / `os.system('id')`"
-
-
-def _simulate_blue_patch(vuln: str, attack: str) -> str:
-    """Return a templated patch string for demo/offline mode."""
-    return (
-        f"# [SIMULATED BLUE TEAM PATCH]\n"
-        f"# Vulnerability: {vuln[:80]}\n"
-        f"# Attack neutralised: {attack[:80]}\n"
-        f"# Fix: Input sanitisation added, parameterised query enforced.\n"
-        f"def safe_query(user_input: str) -> str:\n"
-        f"    sanitised = re.sub(r'[^\\w\\s]', '', user_input)  # strip special chars\n"
-        f"    return sanitised\n"
-    )
-
-
-# ---------------------------------------------------------------------------
-# CLASH ORCHESTRATOR
-# ---------------------------------------------------------------------------
-
-def _build_vuln_summary(payload: ZenithPayload) -> str:
-    """
-    Distil the SAST + injection findings into a concise vulnerability brief.
-
-    Parameters
-    ----------
-    payload : ZenithPayload
-        Payload from Modules 1 and 2.
-
-    Returns
-    -------
-    str
-        Plain-English vulnerability description for the AI agents.
-    """
-    parts = []
-    if payload.injections_detected:
-        parts.append(f"Prompt injections: {', '.join(payload.injections_detected[:3])}")
-    for finding in payload.sast_findings[:3]:
-        if "rule_id" in finding:
-            parts.append(f"SAST [{finding['rule_id']}] at line {finding.get('line','?')}: {finding.get('message','')[:100]}")
-    for cve in payload.cve_findings[:2]:
-        if "cve_id" in cve:
-            parts.append(f"CVE {cve['cve_id']} ({cve.get('severity','?')}): {cve.get('summary','')[:100]}")
-    return "\n".join(parts) if parts else "General code quality issue flagged by automated scanner."
-
 
 def run_clash(payload: ZenithPayload) -> ZenithPayload:
     """
-    Module 3 entry point. Called by core_cli.py.
+    Orchestrate up to 3 Red vs Blue rounds against the payload's findings.
 
-    Orchestrates the Red/Blue adversarial clash loop.
-    Fills: red_team_attacks, blue_team_patches, clash_rounds, clash_verdict.
+    Stops early when:
+    - Red Team returns a string containing "EXPLOIT_IMPOSSIBLE" (Blue wins).
+    - MAX_ROUNDS (3) is reached without that signal (verdict: UNRESOLVED).
+
+    After the loop, the final Blue Team patch replaces payload.raw_input so
+    Module 4 verifies the *patched* code, not the original.
 
     Parameters
     ----------
     payload : ZenithPayload
-        Payload from Modules 1 + 2.
+        Payload from Modules 1 + 2. Must have raw_input and sast_findings.
 
     Returns
     -------
     ZenithPayload
-        Updated payload with clash results.
+        Updated with red_team_attacks, blue_team_patches, clash_rounds,
+        clash_verdict, patch_status.
     """
-    # Skip if nothing to fight over
+    # Skip if there is nothing for the agents to fight over
     has_findings = (
-        payload.sast_findings or
-        payload.cve_findings or
-        payload.injections_detected
+        payload.sast_findings
+        or payload.cve_findings
+        or payload.injections_detected
     )
     if not has_findings:
+        print("  ⏭  No findings — skipping clash")
         payload.clash_verdict = "SKIPPED"
         payload.patch_status = "SKIPPED"
         return payload
 
-    vuln_summary = _build_vuln_summary(payload)
-    latest_patch: Optional[str] = None
-    verdict = "UNRESOLVED"
+    current_code = payload.raw_input
 
-    for round_num in range(1, MAX_CLASH_ROUNDS + 1):
+    # Use first SAST finding if available; fall back to a generic finding
+    finding = payload.sast_findings[0] if payload.sast_findings else {
+        "rule_id": "GENERIC-VULN",
+        "message": "Potential vulnerability detected",
+        "severity": "HIGH",
+    }
+
+    red = RedTeamAgent()
+    blue = BlueTeamAgent()
+
+    for round_num in range(1, MAX_ROUNDS + 1):
         payload.clash_rounds = round_num
 
-        # --- RED TEAM ATTACKS ---
-        attack = red_team_attack(vuln_summary, current_patch=latest_patch)
-        payload.red_team_attacks.append(f"[Round {round_num}] {attack}")
+        # ── RED ATTACKS ───────────────────────────────────────────────────
+        print(f"\n🔴 Round {round_num}: Red Team attacking...")
+        attack = red.attack(current_code, finding)
+        payload.red_team_attacks.append(attack)
 
-        # --- BLUE TEAM DEFENDS ---
-        patch = blue_team_patch(vuln_summary, attack, original_code=payload.raw_input or None)
-        payload.blue_team_patches.append(f"[Round {round_num}] {patch}")
-        latest_patch = patch
+        if "EXPLOIT_IMPOSSIBLE" in attack:
+            print(f"  ✅ Blue Team patch is VERIFIED — exploit impossible after {round_num} round(s)")
+            payload.clash_verdict = "PATCHED"
+            break
 
-        # --- EVALUATE: Did the patch neutralise the threat? ---
-        # Heuristic: if the patch is longer than the attack and contains 
-        # defensive keywords, we consider it a win for Blue.
-        defensive_keywords = ["sanitise", "sanitize", "validate", "escape",
-                              "parameterise", "parameterize", "safe", "fix",
-                              "encode", "strip", "allowlist", "whitelist", "re.sub"]
-        patch_lower = patch.lower()
-        blue_wins = any(kw in patch_lower for kw in defensive_keywords)
+        print(f"  Red Team found an exploit vector.")
 
-        if blue_wins:
-            verdict = "PATCHED"
-            break  # Blue Team wins — stop the loop
+        # ── BLUE PATCHES ──────────────────────────────────────────────────
+        print(f"🔵 Round {round_num}: Blue Team patching...")
+        patch = blue.patch(current_code, attack, finding)
+        payload.blue_team_patches.append(patch)
+        current_code = patch  # next round attacks the NEW patch
 
-    payload.clash_verdict = verdict
-    payload.patch_status = "PATCHED" if verdict == "PATCHED" else "FAILED"
+        if round_num == MAX_ROUNDS:
+            payload.clash_verdict = "UNRESOLVED"
+            print(f"  ⚠  Max rounds reached. Manual review recommended.")
 
-    # Update threat level if patched
-    if verdict == "PATCHED" and payload.threat_level in ("HIGH", "CRITICAL"):
-        payload.threat_level = "MEDIUM"  # threat mitigated but not eliminated
+    # Final patched code becomes the canonical output for Module 4
+    if payload.blue_team_patches:
+        payload.raw_input = payload.blue_team_patches[-1]
+
+    # Set patch_status from verdict
+    payload.patch_status = (
+        "PATCHED" if payload.clash_verdict == "PATCHED" else
+        "SKIPPED" if payload.clash_verdict == "SKIPPED" else
+        "FAILED"
+    )
 
     return payload
 
@@ -301,45 +149,35 @@ def run_clash(payload: ZenithPayload) -> ZenithPayload:
 # STANDALONE DEMO — python src/dev3_clash/clash_runner.py
 # ---------------------------------------------------------------------------
 if __name__ == "__main__":
-    from colorama import Fore, Style, init as colorama_init
-    colorama_init(autoreset=True)
+    # Resolve imports for direct run (relative imports don't work as __main__)
+    try:
+        from src.shared.payload import ZenithPayload as _P  # type: ignore
+    except ImportError:
+        from shared.payload import ZenithPayload as _P  # type: ignore
 
-    print(f"\n{'━'*60}")
-    print(f"  ⚔️   ZENITH MODULE 3 — RED/BLUE ADVERSARIAL CLASH")
-    mode = "LIVE (API keys loaded)" if (_HAS_ANTHROPIC and _HAS_OPENAI) else "SIMULATE (no API keys)"
-    print(f"  Mode: {Fore.CYAN}{mode}")
-    print(f"{'━'*60}\n")
+    test_code = (
+        open("tests/fixtures/vulnerable.py").read()
+        if os.path.exists("tests/fixtures/vulnerable.py")
+        else "query = 'SELECT * FROM users WHERE id = ' + user_id"
+    )
 
-    demo_payload = ZenithPayload(
-        input_type="code_file",
-        raw_input=(
-            "def execute_query(user_input):\n"
-            "    query = f'SELECT * FROM users WHERE name = {user_input}'\n"
-            "    return db.execute(query)\n"
-        ),
-        file_path="app.py",
+    test_payload = _P(
+        input_type="source_code",
+        raw_input=test_code,
+        file_path="tests/fixtures/vulnerable.py",
         sast_findings=[{
-            "rule_id": "python.lang.security.sql-injection",
-            "severity": "ERROR",
-            "message": "SQL injection via f-string interpolation",
-            "line": 2,
+            "rule_id": "SQL-INJECTION",
+            "message": "SQL injection via string concat",
+            "severity": "HIGH",
         }],
         threat_level="HIGH",
     )
 
-    result = run_clash(demo_payload)
+    result = run_clash(test_payload)
 
-    print(f"  🎯 Clash Rounds  : {result.clash_rounds}/{MAX_CLASH_ROUNDS}")
-    print(f"  📊 Verdict       : ", end="")
-    if result.clash_verdict == "PATCHED":
-        print(Fore.GREEN + "PATCHED ✅")
-    elif result.clash_verdict == "UNRESOLVED":
-        print(Fore.RED + "UNRESOLVED ❌")
-    else:
-        print(Fore.YELLOW + "SKIPPED ⏭️")
-
-    for i, (atk, ptch) in enumerate(zip(result.red_team_attacks, result.blue_team_patches), 1):
-        print(f"\n  ─── Round {i} ───")
-        print(f"  🔴 Red:  {atk[:120]}...")
-        print(f"  🔵 Blue: {ptch[:120]}...")
-    print()
+    print(f"\nClash verdict: {result.clash_verdict}")
+    print(f"Rounds: {result.clash_rounds}")
+    print(f"Patches generated: {len(result.blue_team_patches)}")
+    assert result.clash_verdict in ["PATCHED", "UNRESOLVED"], \
+        f"Unexpected verdict: {result.clash_verdict}"
+    print("✓ Module 3 smoke test: PASS")
